@@ -5,7 +5,7 @@ import CustomerSpecialPrices from "./src/components/CustomerSpecialPrices.jsx";
 import DashboardWasteSummary from "./src/components/DashboardWasteSummary.jsx";
 
 // ==================== SUPABASE CLIENT ====================
-import { supabase, supabaseAdmin } from "./src/lib/supabaseClient.js";
+import { supabase } from "./src/lib/supabaseClient.js";
 
 // ==================== EXCEL EXPORT HELPER ====================
 const exportToExcel = (rows, filename) => {
@@ -2225,6 +2225,209 @@ function CustomersPage({ customers, setCustomers, invoices, showNotif, customerT
   );
 }
 
+// ==================== EDIT INVOICE ====================
+function EditInvoiceModal({ invoice, customers, products, customerTypes, showNotif, onClose, onSaved }) {
+  const [customerId, setCustomerId] = useState(invoice.customerId || "");
+  const [customerName, setCustomerName] = useState(invoice.customerName || "");
+  const [customerPhone, setCustomerPhone] = useState(invoice.customerPhone || "");
+  const [customerType, setCustomerType] = useState(invoice.customerType || "client");
+  const [discount, setDiscount] = useState(Number(invoice.discount) || 0);
+  const [tax, setTax] = useState(Number(invoice.tax) || 0);
+  const [items, setItems] = useState(() => (invoice.items || []).map(i => ({
+    productId: i.productId, name: i.name, qty: Number(i.qty), price: Number(i.price) || 0,
+    movement_type: i.movement_type || "sale",
+  })));
+  const [productSearch, setProductSearch] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const priceKey = customerTypes.find(t => t.id === customerType)?.priceKey || "clientPrice";
+
+  const pickCustomer = (id) => {
+    setCustomerId(id);
+    if (!id) { setCustomerName("عميل نقدي"); return; }
+    const c = customers.find(x => x.id === id);
+    if (c) {
+      setCustomerName(c.name);
+      setCustomerPhone(c.phone || "");
+      setCustomerType(c.type || customerType);
+    }
+  };
+
+  const updateItem = (idx, patch) => setItems(prev => prev.map((it, i) => i === idx ? { ...it, ...patch } : it));
+  const removeItem = (idx) => setItems(prev => prev.filter((_, i) => i !== idx));
+
+  const addProduct = (p) => {
+    setItems(prev => {
+      const existing = prev.findIndex(it => it.productId === p.id && it.movement_type === "sale");
+      if (existing >= 0) return prev.map((it, i) => i === existing ? { ...it, qty: Number((it.qty + 1).toFixed(3)) } : it);
+      return [...prev, { productId: p.id, name: p.name, qty: 1, price: Number(p[priceKey] || p.clientPrice || 0), movement_type: "sale" }];
+    });
+    setProductSearch("");
+  };
+
+  const oldQtyByProduct = {};
+  (invoice.items || []).forEach(i => { oldQtyByProduct[i.productId] = (oldQtyByProduct[i.productId] || 0) + Number(i.qty); });
+  const usedByProduct = {};
+  items.forEach(i => { usedByProduct[i.productId] = (usedByProduct[i.productId] || 0) + (Number(i.qty) || 0); });
+  const stockProblem = (pid) => {
+    const p = products.find(x => x.id === pid);
+    if (!p) return false;
+    return usedByProduct[pid] > Number(p.qty) + (oldQtyByProduct[pid] || 0) + 1e-9;
+  };
+
+  const lineTotal = (i) => i.movement_type === "sale" ? Math.round((Number(i.qty) || 0) * (Number(i.price) || 0) * 100) / 100 : 0;
+  const subtotal = items.reduce((s, i) => s + lineTotal(i), 0);
+  const disc = Math.max(Number(discount) || 0, 0);
+  const taxPct = Math.max(Number(tax) || 0, 0);
+  const total = Math.max(Math.round((subtotal - disc + ((subtotal - disc) * taxPct) / 100) * 100) / 100, 0);
+
+  const matches = productSearch.trim()
+    ? products.filter(p => (p.name || "").includes(productSearch.trim()) || (p.sku || "").includes(productSearch.trim()) || (p.barcode || "").includes(productSearch.trim())).slice(0, 6)
+    : [];
+
+  const handleSave = async () => {
+    if (items.length === 0) return showNotif("يجب أن تحتوي الفاتورة على منتج واحد على الأقل", "warning");
+    if (items.some(i => !(Number(i.qty) > 0))) return showNotif("الكمية يجب أن تكون أكبر من صفر", "warning");
+    if (items.some(i => stockProblem(i.productId))) return showNotif("الكمية المطلوبة أكبر من المخزون المتاح", "warning");
+    setSaving(true);
+    try {
+      const { error } = await supabase.rpc("update_invoice", {
+        p_invoice_id: invoice.id,
+        p_customer_id: customerId || null,
+        p_customer_name: customerName,
+        p_customer_type: customerType,
+        p_customer_phone: customerPhone,
+        p_discount: disc,
+        p_tax: taxPct,
+        p_items: items.map(i => ({
+          product_id: i.productId, name: i.name, qty: Number(i.qty),
+          price: i.movement_type === "sale" ? Number(i.price) || 0 : 0, movement_type: i.movement_type,
+        })),
+      });
+      if (error) throw new Error(error.message);
+      showNotif(`تم تعديل الفاتورة ${invoice.id} بنجاح`, "success");
+      await onSaved();
+      onClose();
+    } catch (err) {
+      showNotif("فشل تعديل الفاتورة: " + err.message, "error");
+      console.error(err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const unitLabel = (pid) => (products.find(x => x.id === pid)?.sale_unit === "weight" ? "كجم" : "قطعة");
+
+  return (
+    <div className="modal-overlay" onClick={e => e.target === e.currentTarget && !saving && onClose()}>
+      <div className="modal modal-lg">
+        <div className="modal-header">
+          <span className="modal-title">تعديل الفاتورة {invoice.id}</span>
+          <button className="btn-icon" onClick={onClose} disabled={saving}><Icon name="close" size={16} /></button>
+        </div>
+        <div className="modal-body" style={{ overflowY: "auto" }}>
+          <div className="grid grid-2" style={{ marginBottom: 16 }}>
+            <div className="form-group">
+              <label className="form-label">العميل</label>
+              <select className="form-control" value={customerId} onChange={e => pickCustomer(e.target.value)}>
+                <option value="">عميل نقدي (بدون حساب)</option>
+                {customers.map(c => <option key={c.id} value={c.id}>{c.name}{c.phone ? ` - ${c.phone}` : ""}</option>)}
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label">اسم العميل على الفاتورة</label>
+              <input className="form-control" value={customerName} onChange={e => setCustomerName(e.target.value)} />
+            </div>
+            <div className="form-group">
+              <label className="form-label">رقم الهاتف</label>
+              <input className="form-control" value={customerPhone} onChange={e => setCustomerPhone(e.target.value)} placeholder="01xxxxxxxxx" />
+            </div>
+            <div className="form-group">
+              <label className="form-label">نوع العميل (للأسعار)</label>
+              <select className="form-control" value={customerType} onChange={e => setCustomerType(e.target.value)}>
+                {customerTypes.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+              </select>
+            </div>
+          </div>
+
+          <div className="form-group" style={{ position: "relative", marginBottom: 12 }}>
+            <label className="form-label">إضافة منتج</label>
+            <input className="form-control" value={productSearch} onChange={e => setProductSearch(e.target.value)} placeholder="ابحث بالاسم أو الباركود..." />
+            {matches.length > 0 && (
+              <div style={{ position: "absolute", insetInline: 0, top: "100%", zIndex: 5, background: "var(--bg3)", border: "1px solid var(--border)", borderRadius: 8, maxHeight: 220, overflowY: "auto" }}>
+                {matches.map(p => (
+                  <div key={p.id} onClick={() => addProduct(p)} style={{ padding: "8px 12px", cursor: "pointer", display: "flex", justifyContent: "space-between", gap: 8 }}>
+                    <span>{p.name}</span>
+                    <span style={{ color: "var(--text3)", fontSize: 12 }}>متاح: {p.qty}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="table-wrap" style={{ marginBottom: 16 }}>
+            <table>
+              <thead><tr><th>المنتج</th><th>الكمية</th><th>السعر</th><th>الإجمالي</th><th></th></tr></thead>
+              <tbody>
+                {items.map((it, idx) => (
+                  <tr key={idx}>
+                    <td>
+                      <span>{it.name}</span>
+                      {it.movement_type === "gift" && <span style={{ marginInlineStart: 6, padding: "2px 6px", borderRadius: 6, background: "#1E90FF", color: "#fff", fontSize: 12 }}>هدية</span>}
+                      {it.movement_type === "waste" && <span style={{ marginInlineStart: 6, padding: "2px 6px", borderRadius: 6, background: "#FF4D4F", color: "#fff", fontSize: 12 }}>هالك</span>}
+                      {stockProblem(it.productId) && <div style={{ color: "var(--red)", fontSize: 11 }}>الكمية أكبر من المخزون المتاح</div>}
+                    </td>
+                    <td style={{ minWidth: 110 }}>
+                      <input className="form-control" type="number" min="0" step="any" value={it.qty}
+                        onChange={e => updateItem(idx, { qty: e.target.value === "" ? "" : Number(e.target.value) })} />
+                      <div style={{ color: "var(--text3)", fontSize: 11 }}>{unitLabel(it.productId)}</div>
+                    </td>
+                    <td style={{ minWidth: 110 }}>
+                      <input className="form-control" type="number" min="0" step="any" value={it.movement_type === "sale" ? it.price : 0}
+                        disabled={it.movement_type !== "sale"}
+                        onChange={e => updateItem(idx, { price: e.target.value === "" ? "" : Number(e.target.value) })} />
+                    </td>
+                    <td style={{ fontWeight: 600, color: "var(--gold)" }}>{formatCurrency(lineTotal(it))}</td>
+                    <td><button className="btn-icon" onClick={() => removeItem(idx)} title="حذف المنتج" style={{ color: "var(--red)" }}><Icon name="trash" size={14} /></button></td>
+                  </tr>
+                ))}
+                {items.length === 0 && <tr><td colSpan={5} style={{ textAlign: "center", color: "var(--text3)" }}>لا توجد منتجات في الفاتورة</td></tr>}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="grid grid-2" style={{ marginBottom: 12 }}>
+            <div className="form-group">
+              <label className="form-label">الخصم (ج.م)</label>
+              <input className="form-control" type="number" min="0" step="any" value={discount} onChange={e => setDiscount(e.target.value === "" ? "" : Number(e.target.value))} />
+            </div>
+            <div className="form-group">
+              <label className="form-label">الضريبة (%)</label>
+              <input className="form-control" type="number" min="0" step="any" value={tax} onChange={e => setTax(e.target.value === "" ? "" : Number(e.target.value))} />
+            </div>
+          </div>
+
+          <div style={{ background: "var(--card)", borderRadius: "var(--radius-sm)", padding: 16 }}>
+            <div className="total-row"><span>المجموع الفرعي</span><span>{formatCurrency(subtotal)}</span></div>
+            {disc > 0 && <div className="total-row" style={{ color: "var(--green)" }}><span>خصم</span><span>- {formatCurrency(disc)}</span></div>}
+            {taxPct > 0 && <div className="total-row"><span>ضريبة ({taxPct}%)</span><span>{formatCurrency(total - (subtotal - disc))}</span></div>}
+            <div className="total-row" style={{ fontSize: 16, fontWeight: 800, marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--border)" }}>
+              <span>الإجمالي بعد التعديل</span><span style={{ color: "var(--gold)" }}>{formatCurrency(total)}</span>
+            </div>
+          </div>
+          <p style={{ color: "var(--text3)", fontSize: 12, marginTop: 10 }}>
+            عند الحفظ يتم تعديل المخزون ورصيد العميل تلقائياً حسب التغييرات.
+          </p>
+        </div>
+        <div className="modal-footer">
+          <button className="btn btn-secondary" onClick={onClose} disabled={saving}>إلغاء</button>
+          <button className="btn btn-primary" onClick={handleSave} disabled={saving}>{saving ? "جاري الحفظ..." : "حفظ التعديلات"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ==================== INVOICES ====================
 function InvoicesPage({ invoices, customers, showNotif, customerTypes, products, reloadData }) {
   const [search, setSearch] = useState("");
@@ -2233,62 +2436,15 @@ function InvoicesPage({ invoices, customers, showNotif, customerTypes, products,
   const [isSharing, setIsSharing] = useState(false);
   const [refundInvoice, setRefundInvoice] = useState(null);
   const [refunding, setRefunding] = useState(false);
+  const [editInvoice, setEditInvoice] = useState(null);
 
   const executeRefund = async () => {
     if (!refundInvoice) return;
     setRefunding(true);
-    const client = supabaseAdmin || supabase;
     try {
-      // 1. Update invoice status to 'refunded' and set remaining balance to 0
-      const { error: invErr } = await client
-        .from("invoices")
-        .update({ status: "refunded", remaining: 0 })
-        .eq("id", refundInvoice.id);
-      
-      if (invErr) throw new Error("فشل تحديث الفاتورة: " + invErr.message);
-
-      // 2. Loop over invoice items and restore stock in products table
-      for (const item of refundInvoice.items) {
-        const p = products.find(prod => String(prod.id) === String(item.productId));
-        let currentStock = 0;
-        if (p) {
-          currentStock = Number(p.qty);
-        } else {
-          // Fetch directly from DB if not found in local array
-          const { data: dbProd, error: dbErr } = await client
-            .from("products")
-            .select("stock")
-            .eq("id", item.productId)
-            .single();
-          if (!dbErr && dbProd) {
-            currentStock = Number(dbProd.stock);
-          }
-        }
-        
-        const newStock = currentStock + Number(item.qty);
-        const { error: prodErr } = await client
-          .from("products")
-          .update({ stock: newStock })
-          .eq("id", item.productId);
-        
-        if (prodErr) throw new Error(`فشل تحديث مخزون المنتج ${item.name}: ` + prodErr.message);
-      }
-
-      // 3. Update customer's balance and total purchases
-      if (refundInvoice.customerId) {
-        const customer = customers.find(c => c.id === refundInvoice.customerId);
-        if (customer) {
-          const newBalance = Math.max(0, Number(customer.balance) - Number(refundInvoice.remaining));
-          const newPurchases = Math.max(0, Number(customer.totalPurchases) - Number(refundInvoice.total));
-          
-          const { error: custErr } = await client
-            .from("customers")
-            .update({ balance: newBalance, total_purchases: newPurchases })
-            .eq("id", refundInvoice.customerId);
-            
-          if (custErr) throw new Error("فشل تحديث حساب العميل: " + custErr.message);
-        }
-      }
+      // Refund runs server-side (SECURITY DEFINER RPC): invoice status, stock and customer balance in one transaction
+      const { error: rpcErr } = await supabase.rpc("refund_invoice", { p_invoice_id: refundInvoice.id });
+      if (rpcErr) throw new Error("فشل إرجاع الفاتورة: " + rpcErr.message);
 
       showNotif(`تم إرجاع الفاتورة ${refundInvoice.id} بنجاح وإعادة المنتجات للمخزون`, "success");
       setRefundInvoice(null);
@@ -2480,6 +2636,9 @@ _شركة ASH PURE_`;
 	                        <Icon name="link" size={14} />
 	                      </button>
 	                      {inv.status !== "refunded" && (
+	                        <button className="btn-icon" onClick={() => setEditInvoice(inv)} title="تعديل الفاتورة"><Icon name="edit" size={14} /></button>
+	                      )}
+	                      {inv.status !== "refunded" && (
 	                        <button 
 	                          className="btn-icon" 
 	                          onClick={() => handleRefundClick(inv)} 
@@ -2498,6 +2657,18 @@ _شركة ASH PURE_`;
         </div>
       </div>
 
+      {editInvoice && (
+        <EditInvoiceModal
+          invoice={editInvoice}
+          customers={customers}
+          products={products}
+          customerTypes={customerTypes}
+          showNotif={showNotif}
+          onClose={() => setEditInvoice(null)}
+          onSaved={async () => { if (reloadData) await reloadData(); }}
+        />
+      )}
+
       {viewInvoice && (
         <div className="modal-overlay" onClick={e => e.target === e.currentTarget && setViewInvoice(null)}>
           <div className="modal">
@@ -2510,6 +2681,11 @@ _شركة ASH PURE_`;
                 <button className="btn btn-secondary btn-sm" onClick={() => handleShareInvoice(viewInvoice)} disabled={isSharing} style={{ background: "var(--gold-bg)", color: "var(--gold)", border: "1px solid var(--gold)" }}>
                   <Icon name="link" size={14} /> {isSharing ? "جاري الرفع..." : "مشاركة و WhatsApp"}
                 </button>
+                {viewInvoice.status !== "refunded" && (
+                  <button className="btn btn-secondary btn-sm" onClick={() => { const inv = viewInvoice; setViewInvoice(null); setEditInvoice(inv); }} style={{ background: "var(--card)", border: "1px solid var(--border)" }}>
+                    <Icon name="edit" size={14} /> تعديل
+                  </button>
+                )}
                 {viewInvoice.status !== "refunded" && (
                   <button 
                     className="btn btn-danger btn-sm" 
@@ -2902,27 +3078,12 @@ function SettingsPage({ user, showNotif, reloadData }) {
       showNotif("يرجى ملء جميع الحقول المطلوبة", "warning");
       return;
     }
-    if (!supabaseAdmin) {
-      showNotif("خطأ: مفتاح الخدمة غير موجود. تأكد من ملف .env", "error");
-      return;
-    }
     try {
-      // Create auth user directly using admin client
-      const { data: newAuthUser, error: createError } = await supabaseAdmin.auth.admin.createUser({
-        email: newUser.email,
-        password: newUser.password,
-        email_confirm: true,
-        user_metadata: { name: newUser.name, role: newUser.role }
+      const { data, error: createError } = await supabase.functions.invoke("manage-users", {
+        body: { action: "createUser", email: newUser.email, password: newUser.password, name: newUser.name, role: newUser.role }
       });
       if (createError) throw createError;
-
-      // Update the profile with name and role
-      if (newAuthUser?.user) {
-        await supabaseAdmin
-          .from('profiles')
-          .update({ role: newUser.role, name: newUser.name })
-          .eq('id', newAuthUser.user.id);
-      }
+      if (data?.error) throw new Error(data.error);
 
       showNotif("تم إضافة المستخدم بنجاح", "success");
       setAddUserModal(false);
