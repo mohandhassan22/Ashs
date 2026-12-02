@@ -267,7 +267,7 @@ const downloadInvoicePDF = async (invoice, isSharing = false, products = []) => 
         </div>
         ${discountAmt > 0 ? `
         <div style="display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 14px; color: #4CAF85;">
-          <span>خصم (${discountPct}%): </span>
+          <span>خصم:</span>
           <span>- ${formatCurrency(discountAmt)}</span>
         </div>` : ""}
         ${invoice.tax > 0 ? `
@@ -2740,7 +2740,7 @@ _شركة ASH PURE_`;
               </div>
               <div style={{ background: "var(--card)", borderRadius: "var(--radius-sm)", padding: 16 }}>
                 <div className="total-row"><span>المجموع الفرعي</span><span>{formatCurrency(viewInvoice.subtotal)}</span></div>
-                {viewInvoice.discount > 0 && <div className="total-row" style={{ color: "var(--green)" }}><span>خصم ({viewInvoice.discount}%)</span><span>- {formatCurrency(viewInvoice.subtotal * viewInvoice.discount / 100)}</span></div>}
+                {viewInvoice.discount > 0 && <div className="total-row" style={{ color: "var(--green)" }}><span>خصم</span><span>- {formatCurrency(viewInvoice.discount)}</span></div>}
                 <div className="total-row" style={{ fontSize: 16, fontWeight: 800, marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--border)" }}><span>الإجمالي</span><span style={{ color: "var(--gold)" }}>{formatCurrency(viewInvoice.total)}</span></div>
                 {viewInvoice.remaining > 0 && <div className="total-row" style={{ color: "var(--red)" }}><span>المتبقي</span><span>{formatCurrency(viewInvoice.remaining)}</span></div>}
               </div>
