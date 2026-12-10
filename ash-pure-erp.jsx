@@ -583,10 +583,19 @@ const styles = `
     .close-sidebar-btn { display: block; }
     
     /* POS Mobile Bottom Sheet */
-    .pos-layout { grid-template-columns: 1fr; position: relative; height: calc(100vh - var(--header-h) - var(--p-main)); }
-    .cart { position: absolute; bottom: 0; left: 0; right: 0; height: 85vh; transform: translateY(calc(100% - 64px)); z-index: 2000; border-radius: var(--radius) var(--radius) 0 0; box-shadow: 0 -10px 40px rgba(0,0,0,0.5); }
-    .cart.open { transform: translateY(0); }
-    .cart-toggle-btn { display: block; }
+    .pos-layout { grid-template-columns: 1fr; position: relative; height: calc(100vh - var(--header-h) - var(--p-main)); height: calc(100dvh - var(--header-h) - var(--p-main)); }
+    /* Cart bottom sheet: fixed to the visible viewport so the checkout button is never cut off */
+    .cart { position: fixed; top: auto; left: 0; right: 0; bottom: 0; height: auto; max-height: 90vh; max-height: 90dvh; transform: translateY(105%); visibility: hidden; pointer-events: none; z-index: 2000; border-radius: 20px 20px 0 0; border-bottom: none; background: rgba(17, 17, 24, 0.97); box-shadow: none; transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear 0.3s; }
+    .cart.open { transform: translateY(0); visibility: visible; pointer-events: auto; box-shadow: 0 -10px 40px rgba(0,0,0,0.6); transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s; }
+    .cart-header { position: relative; padding: 18px 14px 10px; }
+    .cart-header::before { content: ""; position: absolute; top: 7px; left: 50%; transform: translateX(-50%); width: 40px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.18); }
+    .cart-toggle-btn { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; margin: 0; padding: 0; border-radius: 50%; background: rgba(255,255,255,0.06); }
+    .cart-items { flex: 1 1 auto; min-height: 90px; padding: 8px 10px; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+    .cart-items .empty { margin: auto; text-align: center; padding: 16px 0; color: var(--text3); display: flex; flex-direction: column; align-items: center; }
+    .cart-items .empty-icon { margin-bottom: 6px; opacity: 0.85; }
+    .cart-footer { padding: 10px 14px max(14px, env(safe-area-inset-bottom)); }
+    .cart-footer .total-final { font-size: 20px; }
+    .cart-footer .btn-primary { min-height: 50px; font-size: 15px; border-radius: 14px; }
     
     /* Mobile General */
     .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
@@ -1574,7 +1583,7 @@ _شركة ASH PURE_`;
           </div>
           
           {window.innerWidth <= 768 && (
-            <button className="btn btn-primary" onClick={() => setMobileCartOpen(true)} style={{ position: 'absolute', bottom: 20, left: 20, right: 20, zIndex: 1000, height: 56, borderRadius: 28, fontSize: 16 }}>
+            <button className="btn btn-primary" onClick={() => setMobileCartOpen(true)} style={{ position: 'absolute', bottom: 'max(16px, env(safe-area-inset-bottom))', left: 16, right: 16, zIndex: 1000, height: 56, borderRadius: 28, fontSize: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
               <Icon name="cart" size={20} /> عرض السلة ({totalCartQty}) - {formatCurrency(total)}
             </button>
           )}
