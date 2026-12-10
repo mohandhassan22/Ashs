@@ -520,16 +520,17 @@ const styles = `
   /* POS Layout */
   .pos-layout { display: grid; grid-template-columns: 1fr 420px; gap: 16px; height: calc(100vh - var(--header-h) - (var(--p-main) * 2)); min-height: 0; }
   .pos-products { display: flex; flex-direction: column; gap: 10px; overflow: hidden; min-height: 0; }
-  .pos-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; overflow-y: auto; overflow-x: hidden; padding: 4px 2px; padding-bottom: 20px; flex: 1; min-height: 0; }
+  .pos-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; overflow-y: auto; overflow-x: hidden; padding: 4px 2px; padding-bottom: 90px; flex: 1; min-height: 0; grid-auto-rows: max-content; align-content: start; -webkit-overflow-scrolling: touch; }
   .pos-grid::-webkit-scrollbar { width: 4px; }
   .pos-grid::-webkit-scrollbar-track { background: transparent; }
   .pos-grid::-webkit-scrollbar-thumb { background: rgba(212,175,55,0.25); border-radius: 4px; }
-  .pos-product-card { background: rgba(20, 20, 30, 0.4); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 12px; cursor: pointer; transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); text-align: center; touch-action: manipulation; display: flex; flex-direction: column; justify-content: space-between; min-height: 180px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  .pos-product-card { background: rgba(20, 20, 30, 0.4); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 12px; cursor: pointer; transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); text-align: center; touch-action: manipulation; display: flex; flex-direction: column; justify-content: flex-start; gap: 4px; min-height: 0; height: auto; min-width: 0; overflow: hidden; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
   .pos-product-card:hover { border-color: var(--gold); box-shadow: var(--shadow-gold); transform: translateY(-3px); }
   .pos-product-card:active { transform: scale(0.96); }
-  .pos-product-img { width: 100%; aspect-ratio: 1; border-radius: var(--radius-sm); background: linear-gradient(135deg, rgba(20, 20, 30, 0.8), rgba(212, 175, 55, 0.08)); border: 1px solid rgba(212, 175, 55, 0.1); display: flex; align-items: center; justify-content: center; margin: 0 auto 10px; transition: all 0.3s ease; }
+  .pos-product-img { width: 100%; height: 90px; flex-shrink: 0; aspect-ratio: auto; border-radius: var(--radius-sm); background: linear-gradient(135deg, rgba(20, 20, 30, 0.8), rgba(212, 175, 55, 0.08)); border: 1px solid rgba(212, 175, 55, 0.1); display: flex; align-items: center; justify-content: center; margin: 0 auto 6px; transition: all 0.3s ease; }
+  .pos-product-card > * { flex-shrink: 0; }
   .pos-product-card:hover .pos-product-img { transform: scale(1.05); border-color: rgba(212, 175, 55, 0.3); }
-  .pos-product-name { font-size: 12px; font-weight: 700; margin-bottom: 6px; line-height: 1.4; display: block; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--text); }
+  .pos-product-name { font-size: 13px; font-weight: 700; margin-bottom: 4px; line-height: 1.4; min-height: 2.8em; word-break: break-word; display: block; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--text); }
   .pos-product-price { font-size: 15px; font-weight: 900; color: var(--gold); }
   .pos-product-qty { font-size: 11px; margin-top: 4px; }
   
