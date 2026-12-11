@@ -2447,6 +2447,50 @@ function InvoicesPage({ invoices, customers, showNotif, customerTypes, products,
   const [refundInvoice, setRefundInvoice] = useState(null);
   const [refunding, setRefunding] = useState(false);
   const [editInvoice, setEditInvoice] = useState(null);
+  const [payInvoice, setPayInvoice] = useState(null);
+  const [payForm, setPayForm] = useState({ amount: "", method: "cash", note: "" });
+  const [paying, setPaying] = useState(false);
+  const [viewPayments, setViewPayments] = useState([]);
+
+  // Load payment history for the invoice being viewed (fails softly if the table isn't created yet)
+  useEffect(() => {
+    if (!viewInvoice) { setViewPayments([]); return; }
+    let cancelled = false;
+    (async () => {
+      const { data, error } = await supabase.from("invoice_payments").select("*").eq("invoice_id", viewInvoice.id).order("paid_at", { ascending: true });
+      if (!cancelled) setViewPayments(error ? [] : (data || []));
+    })();
+    return () => { cancelled = true; };
+  }, [viewInvoice]);
+
+  const openPayModal = (inv) => {
+    setPayForm({ amount: "", method: "cash", note: "" });
+    setPayInvoice(inv);
+  };
+
+  const submitPayment = async () => {
+    if (!payInvoice) return;
+    const amt = Math.round((Number(payForm.amount) || 0) * 100) / 100;
+    if (amt <= 0) return showNotif("أدخل مبلغاً صحيحاً", "warning");
+    if (amt > Math.round(payInvoice.remaining * 100) / 100) return showNotif("المبلغ أكبر من المتبقي على الفاتورة", "warning");
+    setPaying(true);
+    try {
+      const { data, error } = await supabase.rpc("record_invoice_payment", {
+        p_invoice_id: payInvoice.id, p_amount: amt, p_method: payForm.method, p_note: payForm.note || null,
+      });
+      if (error) throw new Error("فشل تسجيل الدفعة: " + error.message);
+      showNotif(data?.status === "paid"
+        ? `✅ تم سداد الفاتورة ${payInvoice.id} بالكامل`
+        : `تم تسجيل دفعة ${formatCurrency(amt)} — المتبقي ${formatCurrency(data?.remaining ?? 0)}`, "success");
+      setPayInvoice(null);
+      setViewInvoice(null);
+      if (reloadData) await reloadData();
+    } catch (err) {
+      showNotif(err.message, "error");
+    } finally {
+      setPaying(false);
+    }
+  };
 
   const executeRefund = async () => {
     if (!refundInvoice) return;
@@ -2640,6 +2684,9 @@ _شركة ASH PURE_`;
                   <td data-label="الحالة"><span className={`badge ${inv.status === "paid" ? "badge-green" : inv.status === "partial" ? "badge-gold" : inv.status === "refunded" ? "badge-red" : "badge-red"}`}>{inv.status === "paid" ? "مدفوعة" : inv.status === "partial" ? "جزئي" : inv.status === "refunded" ? "مرتجع" : "آجل"}</span></td>
 	                  <td data-label="إجراءات">
 	                    <div style={{ display: "flex", gap: 4 }}>
+	                      {inv.remaining > 0 && inv.status !== "refunded" && (
+	                        <button className="btn-icon" onClick={() => openPayModal(inv)} title="تسجيل دفعة" style={{ color: "var(--green)" }}><Icon name="check" size={14} /></button>
+	                      )}
 	                      <button className="btn-icon" onClick={() => setViewInvoice(inv)} title="عرض الفاتورة"><Icon name="eye" size={14} /></button>
 	                      <button className="btn-icon" onClick={() => downloadInvoicePDF(inv, false, products)} title="تحميل PDF"><Icon name="download" size={14} /></button>
 	                      <button className="btn-icon" onClick={() => handleShareInvoice(inv)} disabled={isSharing} title="مشاركة و WhatsApp" style={{ color: "var(--gold)" }}>
@@ -2752,8 +2799,82 @@ _شركة ASH PURE_`;
                 <div className="total-row"><span>المجموع الفرعي</span><span>{formatCurrency(viewInvoice.subtotal)}</span></div>
                 {viewInvoice.discount > 0 && <div className="total-row" style={{ color: "var(--green)" }}><span>خصم</span><span>- {formatCurrency(viewInvoice.discount)}</span></div>}
                 <div className="total-row" style={{ fontSize: 16, fontWeight: 800, marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--border)" }}><span>الإجمالي</span><span style={{ color: "var(--gold)" }}>{formatCurrency(viewInvoice.total)}</span></div>
+                {viewInvoice.paid > 0 && viewInvoice.remaining > 0 && <div className="total-row" style={{ color: "var(--green)" }}><span>المدفوع</span><span>{formatCurrency(viewInvoice.paid)}</span></div>}
                 {viewInvoice.remaining > 0 && <div className="total-row" style={{ color: "var(--red)" }}><span>المتبقي</span><span>{formatCurrency(viewInvoice.remaining)}</span></div>}
               </div>
+              {viewPayments.length > 0 && (
+                <div style={{ marginTop: 16 }}>
+                  <div className="form-label" style={{ marginBottom: 8 }}>سجل الدفعات</div>
+                  <div className="table-wrap">
+                    <table>
+                      <thead><tr><th>التاريخ</th><th>المبلغ</th><th>الطريقة</th><th>ملاحظة</th></tr></thead>
+                      <tbody>
+                        {viewPayments.map(pm => (
+                          <tr key={pm.id}>
+                            <td>{formatDate(pm.paid_at)}</td>
+                            <td style={{ color: "var(--green)", fontWeight: 600 }}>{formatCurrency(pm.amount)}</td>
+                            <td>{paymentLabel(pm.payment_method)}</td>
+                            <td style={{ color: "var(--text2)", fontSize: 12 }}>{pm.note || "-"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+              {viewInvoice.remaining > 0 && viewInvoice.status !== "refunded" && (
+                <button className="btn btn-primary" style={{ width: "100%", marginTop: 16, justifyContent: "center" }} onClick={() => openPayModal(viewInvoice)}>
+                  <Icon name="check" size={16} /> تسجيل دفعة
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {payInvoice && (
+        <div className="modal-overlay" onClick={e => e.target === e.currentTarget && !paying && setPayInvoice(null)}>
+          <div className="modal" style={{ maxWidth: 460 }}>
+            <div className="modal-header">
+              <span className="modal-title">تسجيل دفعة — {payInvoice.id}</span>
+              <button className="btn-icon" onClick={() => setPayInvoice(null)}><Icon name="close" size={16} /></button>
+            </div>
+            <div className="modal-body">
+              <div style={{ background: "var(--bg)", borderRadius: "var(--radius-sm)", padding: 12, marginBottom: 16, border: "1px solid var(--border)", fontSize: 13 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}><span style={{ color: "var(--text2)" }}>العميل</span><span style={{ fontWeight: 600 }}>{payInvoice.customerName}</span></div>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}><span style={{ color: "var(--text2)" }}>إجمالي الفاتورة</span><span>{formatCurrency(payInvoice.total)}</span></div>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}><span style={{ color: "var(--text2)" }}>المدفوع حتى الآن</span><span style={{ color: "var(--green)" }}>{formatCurrency(payInvoice.paid)}</span></div>
+                <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800 }}><span>المتبقي</span><span style={{ color: "var(--red)" }}>{formatCurrency(payInvoice.remaining)}</span></div>
+              </div>
+              <div className="form-group">
+                <label className="form-label">المبلغ المدفوع</label>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input className="form-control" type="number" inputMode="decimal" min="0" max={payInvoice.remaining} step="0.01" autoFocus
+                    value={payForm.amount} onChange={e => setPayForm(f => ({ ...f, amount: e.target.value }))} placeholder="0.00" />
+                  <button type="button" className="btn btn-secondary btn-sm" style={{ whiteSpace: "nowrap" }} onClick={() => setPayForm(f => ({ ...f, amount: String(payInvoice.remaining) }))}>سداد كامل</button>
+                </div>
+                {Number(payForm.amount) > 0 && Number(payForm.amount) <= payInvoice.remaining && (
+                  <div style={{ fontSize: 12, marginTop: 6, color: Math.round((payInvoice.remaining - Number(payForm.amount)) * 100) === 0 ? "var(--green)" : "var(--text2)" }}>
+                    {Math.round((payInvoice.remaining - Number(payForm.amount)) * 100) === 0
+                      ? "✅ ستُسدَّد الفاتورة بالكامل"
+                      : `المتبقي بعد الدفعة: ${formatCurrency(payInvoice.remaining - Number(payForm.amount))}`}
+                  </div>
+                )}
+              </div>
+              <div className="form-group">
+                <label className="form-label">طريقة الدفع</label>
+                <select className="form-control" value={payForm.method} onChange={e => setPayForm(f => ({ ...f, method: e.target.value }))}>
+                  {PAYMENT_METHODS.filter(m => m.id !== "deferred").map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+                </select>
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">ملاحظة (اختياري)</label>
+                <input className="form-control" value={payForm.note} onChange={e => setPayForm(f => ({ ...f, note: e.target.value }))} placeholder="مثال: دفعة من الحساب" />
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-secondary" onClick={() => setPayInvoice(null)} disabled={paying}>إلغاء</button>
+              <button className="btn btn-primary" onClick={submitPayment} disabled={paying}>{paying ? "جاري الحفظ..." : "تسجيل الدفعة"}</button>
             </div>
           </div>
         </div>
