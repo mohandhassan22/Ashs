@@ -3551,7 +3551,7 @@ function SettingsPage({ user, showNotif, reloadData }) {
             <button className="btn btn-secondary" onClick={async () => {
               showNotif("⏳ جاري تجهيز ملف Excel وتحميل البيانات...", "info");
               try {
-                await loadScript("https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js");
+                await loadScript("https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js");
                 
                 const { data: dbProducts, error: pe } = await supabase.from('products').select('*');
                 const { data: dbCustomers, error: ce } = await supabase.from('customers').select('*');
@@ -3616,24 +3616,212 @@ function SettingsPage({ user, showNotif, reloadData }) {
                   invoicesByCustomer[name].push(inv);
                 });
 
-                const wb = window.XLSX.utils.book_new();
-                
-                // Append main sheets
-                if (productsSheetData.length > 0) {
-                  const wsProducts = window.XLSX.utils.json_to_sheet(productsSheetData);
-                  window.XLSX.utils.book_append_sheet(wb, wsProducts, "المنتجات");
-                }
-                if (customersSheetData.length > 0) {
-                  const wsCustomers = window.XLSX.utils.json_to_sheet(customersSheetData);
-                  window.XLSX.utils.book_append_sheet(wb, wsCustomers, "العملاء");
-                }
-                if (invoicesSheetData.length > 0) {
-                  const wsInvoices = window.XLSX.utils.json_to_sheet(invoicesSheetData);
-                  window.XLSX.utils.book_append_sheet(wb, wsInvoices, "جميع الفواتير");
-                }
-                
-                // Append sheets per customer (unique, Excel-safe names)
-                const usedSheetNames = new Set(wb.SheetNames.map(n => n.toLowerCase()));
+                const ExcelJS = window.ExcelJS;
+                const wb = new ExcelJS.Workbook();
+                wb.creator = 'Ash Pure ERP';
+                wb.created = new Date();
+
+                // ── Theme ──
+                const GOLD = 'FFD4AF37', DARK = 'FF1A1A2E', ZEBRA = 'FFFAF6E8', BORDER = 'FFD9D9D9';
+                const GREEN_BG = 'FFE3F5E8', GREEN_TX = 'FF1B7A3A', AMBER_BG = 'FFFFF1D6', AMBER_TX = 'FF9A6700', RED_TX = 'FFC62828';
+                const thin = { style: 'thin', color: { argb: BORDER } };
+                const border = { top: thin, left: thin, bottom: thin, right: thin };
+                const MONEY_FMT = '#,##0.00';
+                const exportDate = new Date().toLocaleDateString('en-GB');
+
+                const MONEY = ['التكلفة', 'سعر بيع التجزئة', 'سعر الجملة', 'سعر الأخصائي', 'الرصيد المتبقي (دين)', 'إجمالي المشتريات', 'المجموع', 'الخصم', 'الضريبة', 'الإجمالي', 'المدفوع', 'المتبقي'];
+                const INTS = ['المخزون'];
+                const DATES = ['التاريخ', 'تاريخ الصلاحية'];
+                const TEXTS = ['الهاتف', 'رقم الهاتف', 'الباركود', 'SKU', 'رقم الفاتورة'];
+                const WIDE = ['المنتجات', 'المنتجات المشتراة', 'العنوان', 'ملاحظات'];
+                const INVOICE_TOTALS = ['المجموع', 'الخصم', 'الضريبة', 'الإجمالي', 'المدفوع', 'المتبقي'];
+
+                const toDate = (v) => {
+                  if (!v) return null;
+                  if (v instanceof Date) return { d: v, time: false };
+                  if (typeof v === 'string') {
+                    const m = v.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+                    if (m) {
+                      const hasTime = !!m[4];
+                      return { d: new Date(+m[1], +m[2] - 1, +m[3], hasTime ? +m[4] : 0, hasTime ? +m[5] : 0), time: hasTime };
+                    }
+                  }
+                  return null;
+                };
+
+                const addStyledSheet = (sheetName, title, rows, totalKeys = []) => {
+                  const ws = wb.addWorksheet(sheetName, {
+                    views: [{ rightToLeft: true, state: 'frozen', ySplit: 3, showGridLines: false }],
+                    properties: { tabColor: { argb: GOLD } },
+                    pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
+                  });
+                  const keys = Object.keys(rows[0]);
+                  const n = keys.length;
+                  const label = (k) => k.trim();
+
+                  // Title + subtitle
+                  ws.mergeCells(1, 1, 1, n);
+                  const t = ws.getCell(1, 1);
+                  t.value = `ASH PURE  —  ${title}`;
+                  t.font = { name: 'Cairo', size: 16, bold: true, color: { argb: DARK } };
+                  t.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: GOLD } };
+                  t.alignment = { horizontal: 'center', vertical: 'middle' };
+                  ws.getRow(1).height = 32;
+
+                  ws.mergeCells(2, 1, 2, n);
+                  const st = ws.getCell(2, 1);
+                  st.value = `تاريخ التصدير: ${exportDate}   |   عدد السجلات: ${rows.length}`;
+                  st.font = { name: 'Cairo', size: 10, color: { argb: 'FF555555' } };
+                  st.alignment = { horizontal: 'center', vertical: 'middle' };
+                  st.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3EBC8' } };
+                  ws.getRow(2).height = 20;
+
+                  // Header
+                  const hr = ws.getRow(3);
+                  keys.forEach((k, i) => {
+                    const c = hr.getCell(i + 1);
+                    c.value = label(k);
+                    c.font = { name: 'Cairo', size: 11, bold: true, color: { argb: GOLD } };
+                    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: DARK } };
+                    c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+                    c.border = border;
+                  });
+                  hr.height = 26;
+
+                  // Data
+                  const sums = {};
+                  rows.forEach((row, ri) => {
+                    const xr = ws.addRow([]);
+                    keys.forEach((k, ci) => {
+                      const key = label(k);
+                      const cell = xr.getCell(ci + 1);
+                      let v = row[k];
+                      let align = 'center';
+                      if (MONEY.includes(key)) {
+                        v = Number(v) || 0; cell.numFmt = MONEY_FMT;
+                        sums[key] = (sums[key] || 0) + v;
+                      } else if (INTS.includes(key)) {
+                        v = Number(v) || 0; cell.numFmt = '#,##0';
+                      } else if (DATES.includes(key) && toDate(v)) {
+                        const r = toDate(v); v = r.d; cell.numFmt = r.time ? 'dd/mm/yyyy hh:mm' : 'dd/mm/yyyy';
+                      } else if (TEXTS.includes(key)) {
+                        v = v == null ? '' : String(v); cell.numFmt = '@';
+                      } else {
+                        v = v == null ? '' : v; align = 'right';
+                      }
+                      cell.value = v;
+                      cell.font = { name: 'Cairo', size: 10 };
+                      cell.alignment = { horizontal: align, vertical: 'middle', wrapText: WIDE.includes(key) };
+                      cell.border = border;
+                      if (ri % 2 === 1) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ZEBRA } };
+
+                      // Smart highlights
+                      if ((key === 'المتبقي' || key === 'الرصيد المتبقي (دين)') && Number(v) > 0) {
+                        cell.font = { name: 'Cairo', size: 10, bold: true, color: { argb: RED_TX } };
+                      }
+                      if (key === 'المخزون' && Number(v) <= 0) {
+                        cell.font = { name: 'Cairo', size: 10, bold: true, color: { argb: RED_TX } };
+                      }
+                      if (key === 'الحالة') {
+                        const paid = String(v).includes('بالكامل');
+                        cell.font = { name: 'Cairo', size: 10, bold: true, color: { argb: paid ? GREEN_TX : AMBER_TX } };
+                        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: paid ? GREEN_BG : AMBER_BG } };
+                      }
+                    });
+                    xr.height = 22;
+                  });
+
+                  // Totals row
+                  if (totalKeys.length) {
+                    const first = 4, last = 3 + rows.length;
+                    const tr = ws.addRow([]);
+                    keys.forEach((k, ci) => {
+                      const key = label(k);
+                      const cell = tr.getCell(ci + 1);
+                      if (ci === 0) cell.value = 'الإجمالي';
+                      else if (totalKeys.includes(key)) {
+                        const col = ws.getColumn(ci + 1).letter;
+                        cell.value = { formula: `SUM(${col}${first}:${col}${last})`, result: sums[key] || 0 };
+                        cell.numFmt = MONEY_FMT;
+                      }
+                      cell.font = { name: 'Cairo', size: 11, bold: true, color: { argb: DARK } };
+                      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: GOLD } };
+                      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+                      cell.border = border;
+                    });
+                    tr.height = 26;
+                  }
+
+                  // Column widths
+                  keys.forEach((k, ci) => {
+                    const key = label(k);
+                    let max = key.length;
+                    rows.forEach(r => {
+                      const s = r[k] == null ? '' : String(r[k]);
+                      if (s.length > max) max = s.length;
+                    });
+                    let w = Math.min(Math.max(max + 4, 12), WIDE.includes(key) ? 50 : 32);
+                    if (MONEY.includes(key)) w = Math.max(w, 15);
+                    if (DATES.includes(key)) w = Math.max(w, 18);
+                    ws.getColumn(ci + 1).width = w;
+                  });
+
+                  ws.autoFilter = { from: { row: 3, column: 1 }, to: { row: 3, column: n } };
+                  return ws;
+                };
+
+                // ── Summary sheet ──
+                const sumWs = wb.addWorksheet('ملخص', {
+                  views: [{ rightToLeft: true, showGridLines: false }],
+                  properties: { tabColor: { argb: DARK } }
+                });
+                sumWs.columns = [{ width: 34 }, { width: 24 }];
+                sumWs.mergeCells('A1:B1');
+                const st1 = sumWs.getCell('A1');
+                st1.value = 'ASH PURE — ملخص قاعدة البيانات';
+                st1.font = { name: 'Cairo', size: 18, bold: true, color: { argb: DARK } };
+                st1.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: GOLD } };
+                st1.alignment = { horizontal: 'center', vertical: 'middle' };
+                sumWs.getRow(1).height = 38;
+                sumWs.mergeCells('A2:B2');
+                const st2 = sumWs.getCell('A2');
+                st2.value = `تاريخ التصدير: ${exportDate}`;
+                st2.font = { name: 'Cairo', size: 10, color: { argb: 'FF555555' } };
+                st2.alignment = { horizontal: 'center' };
+                const totalSales = (dbInvoices || []).reduce((a, i) => a + (Number(i.total) || 0), 0);
+                const totalPaid = (dbInvoices || []).reduce((a, i) => a + (Number(i.paid) || 0), 0);
+                const totalRemaining = (dbInvoices || []).reduce((a, i) => a + (Number(i.remaining) || 0), 0);
+                const stockValue = (dbProducts || []).reduce((a, p) => a + (Number(p.stock) || 0) * (Number(p.cost) || 0), 0);
+                const summaryRows = [
+                  ['عدد المنتجات', (dbProducts || []).length, '#,##0'],
+                  ['قيمة المخزون (بسعر التكلفة)', stockValue, MONEY_FMT],
+                  ['عدد العملاء', (dbCustomers || []).length, '#,##0'],
+                  ['عدد الفواتير', (dbInvoices || []).length, '#,##0'],
+                  ['إجمالي المبيعات', totalSales, MONEY_FMT],
+                  ['إجمالي المدفوع', totalPaid, MONEY_FMT],
+                  ['إجمالي المتبقي (ديون)', totalRemaining, MONEY_FMT]
+                ];
+                summaryRows.forEach(([label, val, fmt], i) => {
+                  const r = sumWs.getRow(4 + i);
+                  const a = r.getCell(1), b = r.getCell(2);
+                  a.value = label; b.value = val; b.numFmt = fmt;
+                  a.font = { name: 'Cairo', size: 12, bold: true, color: { argb: GOLD } };
+                  a.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: DARK } };
+                  b.font = { name: 'Cairo', size: 12, bold: true, color: { argb: label.includes('المتبقي') ? RED_TX : DARK } };
+                  if (i % 2 === 1) b.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ZEBRA } };
+                  a.alignment = { horizontal: 'right', vertical: 'middle', indent: 1 };
+                  b.alignment = { horizontal: 'center', vertical: 'middle' };
+                  a.border = border; b.border = border;
+                  r.height = 28;
+                });
+
+                // ── Main sheets ──
+                if (productsSheetData.length > 0) addStyledSheet('المنتجات', 'قائمة المنتجات', productsSheetData);
+                if (customersSheetData.length > 0) addStyledSheet('العملاء', 'قائمة العملاء', customersSheetData);
+                if (invoicesSheetData.length > 0) addStyledSheet('جميع الفواتير', 'جميع الفواتير', invoicesSheetData, INVOICE_TOTALS);
+
+                // ── One sheet per customer (unique, Excel-safe names) ──
+                const usedSheetNames = new Set(wb.worksheets.map(w => w.name.toLowerCase()));
                 const makeUniqueSheetName = (raw) => {
                   let base = String(raw || '').replace(/[\\\/\?\*\:\[\]]/g, '').replace(/^'+|'+$/g, '').replace(/\s+/g, ' ').trim();
                   base = base.substring(0, 31).trim() || "عميل غير معروف";
@@ -3646,34 +3834,30 @@ function SettingsPage({ user, showNotif, reloadData }) {
                   usedSheetNames.add(candidate.toLowerCase());
                   return candidate;
                 };
+                const payLabel = (m) => m === 'cash' ? 'كاش' : m === 'deferred' ? 'آجل' : m === 'bank' ? 'تحويل بنكي' : m === 'vodafone' ? 'فودافون كاش' : 'إنستا باي';
                 Object.keys(invoicesByCustomer).forEach(custName => {
-                  const cleanName = makeUniqueSheetName(custName);
-                  
                   const custSheetData = invoicesByCustomer[custName].map(inv => {
                     const invItems = dbItems ? dbItems.filter(i => i.invoice_id === inv.id) : [];
-                    const itemsStr = invItems.map(i => `${i.name} (${i.qty})`).join(', ');
                     return {
                       'رقم الفاتورة': inv.id,
                       'التاريخ': inv.date,
-                      'المنتجات المشتراة': itemsStr,
-                      'المجموع ': inv.subtotal,
+                      'المنتجات المشتراة': invItems.map(i => `${i.name} (${i.qty})`).join('، '),
+                      'المجموع': inv.subtotal,
                       'الخصم': inv.discount,
                       'الضريبة': inv.tax,
                       'الإجمالي': inv.total,
                       'المدفوع': inv.paid,
                       'المتبقي': inv.remaining,
-                      'طريقة الدفع': inv.payment_method === 'cash' ? 'كاش' : inv.payment_method === 'deferred' ? 'آجل' : inv.payment_method === 'bank' ? 'تحويل بنكي' : inv.payment_method === 'vodafone' ? 'فودافون كاش' : 'إنستا باي'
+                      'طريقة الدفع': payLabel(inv.payment_method)
                     };
                   });
-                  
                   if (custSheetData.length > 0) {
-                    const wsCust = window.XLSX.utils.json_to_sheet(custSheetData);
-                    window.XLSX.utils.book_append_sheet(wb, wsCust, cleanName);
+                    addStyledSheet(makeUniqueSheetName(custName), `فواتير العميل: ${custName}`, custSheetData, INVOICE_TOTALS);
                   }
                 });
-                
-                const wbout = window.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-                const xlsxBlob = new Blob([wbout], { type: 'application/octet-stream' });
+
+                const wbout = await wb.xlsx.writeBuffer();
+                const xlsxBlob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
                 const xlsxUrl = URL.createObjectURL(xlsxBlob);
                 const xlsxLink = document.createElement('a');
                 xlsxLink.href = xlsxUrl;
