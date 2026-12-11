@@ -3632,11 +3632,22 @@ function SettingsPage({ user, showNotif, reloadData }) {
                   window.XLSX.utils.book_append_sheet(wb, wsInvoices, "جميع الفواتير");
                 }
                 
-                // Append sheets per customer
+                // Append sheets per customer (unique, Excel-safe names)
+                const usedSheetNames = new Set(wb.SheetNames.map(n => n.toLowerCase()));
+                const makeUniqueSheetName = (raw) => {
+                  let base = String(raw || '').replace(/[\\\/\?\*\:\[\]]/g, '').replace(/^'+|'+$/g, '').replace(/\s+/g, ' ').trim();
+                  base = base.substring(0, 31).trim() || "عميل غير معروف";
+                  let candidate = base;
+                  let n = 2;
+                  while (usedSheetNames.has(candidate.toLowerCase())) {
+                    const suffix = ` (${n++})`;
+                    candidate = base.substring(0, 31 - suffix.length).trim() + suffix;
+                  }
+                  usedSheetNames.add(candidate.toLowerCase());
+                  return candidate;
+                };
                 Object.keys(invoicesByCustomer).forEach(custName => {
-                  let cleanName = custName.replace(/[\\\/\?\*\:\[\]]/g, '').trim();
-                  if (cleanName.length > 31) cleanName = cleanName.substring(0, 31);
-                  cleanName = cleanName || "عميل غير معروف";
+                  const cleanName = makeUniqueSheetName(custName);
                   
                   const custSheetData = invoicesByCustomer[custName].map(inv => {
                     const invItems = dbItems ? dbItems.filter(i => i.invoice_id === inv.id) : [];
