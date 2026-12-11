@@ -1497,7 +1497,7 @@ _شركة ASH PURE_`;
     const paidAmt = paymentMethod === "deferred" ? 0 : total;
     const { error: invErr } = await supabase.from("invoices").insert({
       id: invoiceId, customer_id: selectedCustomer?.id || null,
-      customer_name: selectedCustomer?.name || "عميل نقدي", customer_type: customerType,
+      customer_name: selectedCustomer?.name?.trim() || "عميل نقدي", customer_type: customerType,
       customer_phone: selectedCustomer?.phone || "",
       subtotal, discount, tax, total, paid: paidAmt, remaining,
       payment_method: paymentMethod, date: new Date().toISOString().split("T")[0],
@@ -2088,8 +2088,20 @@ function CustomersPage({ customers, setCustomers, invoices, showNotif, customerT
   const getCustomerInvoices = (id) => invoices.filter(inv => inv.customerId === id);
 
   const handleSave = async (c) => {
-    const payload = { name: c.name, phone: c.phone, address: c.address, type: c.type, notes: c.notes };
-    if (customers.find(x => x.id === c.id)) {
+    const cleanName = String(c.name || "").replace(/\s+/g, " ").trim();
+    const cleanPhone = String(c.phone || "").replace(/\s+/g, "");
+    if (!cleanName) { showNotif("أدخل اسم العميل", "warning"); return; }
+    const isEdit = !!customers.find(x => x.id === c.id);
+    // Block duplicates (same name ignoring extra spaces, or same phone)
+    const orig = isEdit ? customers.find(x => x.id === c.id) : null;
+    const changed = !orig || String(orig.name || "").replace(/\s+/g, " ").trim() !== cleanName || String(orig.phone || "").replace(/\s+/g, "") !== cleanPhone;
+    const dup = !changed ? null : customers.find(x => x.id !== c.id && (
+      String(x.name || "").replace(/\s+/g, " ").trim() === cleanName ||
+      (cleanPhone && String(x.phone || "").replace(/\s+/g, "") === cleanPhone)
+    ));
+    if (dup) { showNotif(`العميل "${dup.name.trim()}" موجود بالفعل — لا يمكن تكرار الاسم أو رقم الهاتف`, "warning"); return; }
+    const payload = { name: cleanName, phone: cleanPhone, address: c.address, type: c.type, notes: c.notes };
+    if (isEdit) {
       const { error } = await supabase.from("customers").update(payload).eq("id", c.id);
       if (error) { showNotif("خطأ: " + error.message, "error"); return; }
       showNotif("تم تحديث بيانات العميل", "success");
