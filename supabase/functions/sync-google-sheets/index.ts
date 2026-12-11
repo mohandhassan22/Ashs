@@ -4,7 +4,7 @@ import { google } from "npm:googleapis@126.0.0";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-webhook-secret',
 };
 
 // Initialize Google Auth
@@ -136,8 +136,16 @@ serve(async (req) => {
       });
     }
 
-    // 2. Sync Action (Triggered by Database Webhook or manually)
+    // 2. Sync Action (Triggered by Database Webhook)
     if (table && record) {
+      // Only the database trigger (which knows the shared secret) may call this
+      const expected = Deno.env.get('WEBHOOK_SECRET');
+      if (!expected || req.headers.get('x-webhook-secret') !== expected) {
+        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+          status: 401,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
       // Get Spreadsheet ID from app_settings
       const { data: setting } = await supabaseAdmin.from('app_settings').select('value').eq('id', 'google_spreadsheet_id').single();
       if (!setting?.value) {
