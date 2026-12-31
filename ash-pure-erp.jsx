@@ -369,16 +369,20 @@ const Icon = ({ name, size = 20, className = "" }) => {
 const SimpleBarChart = ({ data, height = 160 }) => {
   if (!data || data.length === 0) return null;
   const max = Math.max(...data.map(d => d.value), 1);
+  const dense = data.length > 6;
   return (
-    <div style={{ display: "flex", alignItems: "flex-end", gap: 8, height, padding: "0 4px" }}>
+    <div style={{ display: "flex", alignItems: "stretch", gap: dense ? 4 : 8, height, padding: "0 4px" }}>
       {data.map((d, i) => (
-        <div key={i} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
-          <div style={{
-            width: "100%", background: `linear-gradient(180deg, #D4AF37, #8B7355)`,
-            borderRadius: "6px 6px 0 0", height: `${(d.value / max) * 100}%`,
-            minHeight: 4, transition: "height 0.5s ease", opacity: 0.85
-          }} title={`${d.label}: ${formatCurrency(d.value)}`} />
-          <span style={{ fontSize: 10, color: "#888", textAlign: "center", whiteSpace: "nowrap" }}>{d.label}</span>
+        <div key={i} style={{ flex: 1, minWidth: 0, height: "100%", display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
+          {/* bar area has a definite height so the % height below actually works */}
+          <div style={{ flex: 1, minHeight: 0, width: "100%", display: "flex", alignItems: "flex-end" }}>
+            <div style={{
+              width: "100%", background: `linear-gradient(180deg, #D4AF37, #8B7355)`,
+              borderRadius: "6px 6px 0 0", height: `${(d.value / max) * 100}%`,
+              minHeight: 4, transition: "height 0.5s ease", opacity: d.value > 0 ? 0.9 : 0.25
+            }} title={`${d.fullLabel || d.label}: ${formatCurrency(d.value)}`} />
+          </div>
+          <span style={{ fontSize: dense ? 8 : 10, color: "#888", textAlign: "center", whiteSpace: "nowrap", flexShrink: 0 }}>{d.label}</span>
         </div>
       ))}
     </div>
@@ -725,11 +729,27 @@ function Dashboard({ products, customers, invoices, wasteLogs = [] }) {
     soldQty: activeInvoices.reduce((s, inv) => s + inv.items.filter(i => i.productId === p.id).reduce((q, i) => q + i.qty, 0), 0)
   })).sort((a, b) => b.soldQty - a.soldQty).slice(0, 5);
 
-  const monthlyData = [
-    { label: "يناير", value: 18500 }, { label: "فبراير", value: 22000 },
-    { label: "مارس", value: 19800 }, { label: "أبريل", value: 27500 },
-    { label: "مايو", value: totalSales },
-  ];
+  // Monthly sales computed from real (non-refunded) invoices for the selected year
+  const currentYear = new Date().getFullYear();
+  const [salesYear, setSalesYear] = useState(currentYear);
+  const yearOf = (d) => parseInt(String(d || "").slice(0, 4), 10);
+  const monthOf = (d) => parseInt(String(d || "").slice(5, 7), 10);
+  const availableYears = useMemo(() => {
+    const set = new Set([currentYear]);
+    activeInvoices.forEach(inv => { const y = yearOf(inv.date); if (y) set.add(y); });
+    return [...set].sort((x, y) => y - x);
+  }, [invoices]);
+  const MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+  const MONTHS_SHORT = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"].map(m => m.length > 5 ? m.slice(0, 4) : m);
+  const monthlyData = MONTHS_AR.map((name, idx) => ({
+    label: MONTHS_SHORT[idx],
+    fullLabel: name,
+    value: activeInvoices
+      .filter(inv => yearOf(inv.date) === salesYear && monthOf(inv.date) === idx + 1)
+      .reduce((sum, inv) => sum + (inv.total || 0), 0),
+  }));
+  const yearTotal = monthlyData.reduce((sum, m) => sum + m.value, 0);
+  const yearIdx = availableYears.indexOf(salesYear);
 
   return (
     <div>
@@ -767,7 +787,21 @@ function Dashboard({ products, customers, invoices, wasteLogs = [] }) {
         <div className="card">
           <div className="card-header">
             <span className="card-title">المبيعات الشهرية</span>
-            <span className="badge badge-gold">2025</span>
+            <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <button className="btn-icon" style={{ width: 28, height: 28, opacity: yearIdx < availableYears.length - 1 ? 1 : 0.3 }} disabled={yearIdx >= availableYears.length - 1} onClick={() => setSalesYear(availableYears[yearIdx + 1])} title="السنة السابقة">›</button>
+              <select
+                value={salesYear}
+                onChange={e => setSalesYear(parseInt(e.target.value, 10))}
+                className="badge badge-gold"
+                style={{ border: "1px solid rgba(212,175,55,0.3)", outline: "none", cursor: "pointer", fontFamily: "inherit", appearance: "none", WebkitAppearance: "none", textAlign: "center", minWidth: 64 }}
+              >
+                {availableYears.map(y => <option key={y} value={y} style={{ background: "var(--bg2)", color: "#fff" }}>{y}</option>)}
+              </select>
+              <button className="btn-icon" style={{ width: 28, height: 28, opacity: yearIdx > 0 ? 1 : 0.3 }} disabled={yearIdx <= 0} onClick={() => setSalesYear(availableYears[yearIdx - 1])} title="السنة التالية">‹</button>
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: "var(--text2)", marginBottom: 10 }}>
+            إجمالي مبيعات {salesYear}: <strong style={{ color: "var(--gold)", fontSize: 14 }}>{formatCurrency(yearTotal)}</strong>
           </div>
           <SimpleBarChart data={monthlyData} height={160} />
         </div>
@@ -785,7 +819,7 @@ function Dashboard({ products, customers, invoices, wasteLogs = [] }) {
                   <div style={{ height: "100%", width: `${Math.min(100, (p.soldQty / (topProducts[0]?.soldQty || 1)) * 100)}%`, background: "linear-gradient(90deg, var(--gold), var(--gold-dark))", borderRadius: 2 }} />
                 </div>
               </div>
-              <span style={{ fontSize: 12, color: "var(--gold)", fontWeight: 700 }}>{p.soldQty} قطعة</span>
+              <span style={{ fontSize: 12, color: "var(--gold)", fontWeight: 700 }}>{Math.round(p.soldQty * 100) / 100} قطعة</span>
             </div>
           ))}
         </div>
